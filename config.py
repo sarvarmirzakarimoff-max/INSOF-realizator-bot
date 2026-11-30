@@ -230,9 +230,9 @@ BOSHQA_MAHSULOTLAR = {
         ("Ҳалқа (кольцо) КС 1,0", "дона", 550_000),
         ("Қопқоқ (крышка) 1,5", "дона", 500_000),
         ("Қопқоқ (крышка) 1,0", "дона", 400_000),
-        ("Лоток Л-5", "дона", 850_000),
-        ("Бордюр 30×18×30", "дона", 260_000),
-        ("Газоблок", "м³", 500_000),
+        ("Лоток Л-5", "дона", 800_000),
+        ("Бордюр 30×18×30", "дона", 280_000),
+        ("Газоблок", "м³", 600_000),
     ],
     "ҚУРУҚ ҚУРИЛИШ ҚОРИШМАЛАРИ": [
         ("Шпаклёвка", "кг", 1_300),
@@ -247,6 +247,23 @@ BOSHQA_MAHSULOTLAR = {
         ("Қум (песок)", "м³", 2_600_000),
     ],
 }
+# Boshqa mahsulotlarni tashish: 1 reysda necha dona va qaysi mashina.
+# "shalanda" — faqat shalanda; "ikkalasi" — shalanda yoki xovo; None — yetkazib berish qo'shilmaydi.
+# Ro'yxatda yo'q mahsulot uchun yetkazish "kelishiladi" deb yoziladi. Reys narxi PLITA_TASHISH["narxlar"] dan.
+BOSHQA_YUKLASH = {
+    "Опора СВ 110-3,5": (25, "shalanda"),
+    "Опора СВ 95-2,0": (25, "shalanda"),
+    "ФБС 24-4-6": (20, "ikkalasi"),
+    "ФБС 12-4-6": (40, "ikkalasi"),
+    "ФБС 9-4-6": (60, "ikkalasi"),
+    "Лоток Л-5": (14, "shalanda"),
+    "Бордюр 30×18×30": (60, "shalanda"),
+    "Ҳалқа (кольцо) КС 1,5": (None, None),
+    "Ҳалқа (кольцо) КС 1,0": (None, None),
+    "Қопқоқ (крышка) 1,5": (None, None),
+    "Қопқоқ (крышка) 1,0": (None, None),
+}
+
 RASMIY = {
     "amal_kun": 10,            # taklif necha kun amal qiladi
     "direktor": "",            # direktor F.I.Sh. (bo'sh bo'lsa chiziq qoladi)

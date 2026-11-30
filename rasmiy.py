@@ -5,6 +5,7 @@ Qolgan matn Word shablondagidek.
 
 Sinash:  python rasmiy.py chiqish.pdf
 """
+import math
 import sys
 from datetime import date
 
@@ -17,7 +18,7 @@ from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate, Spac
                                 TableStyle)
 
 import taklif  # shriftlarni ro'yxatdan o'tkazadi (LS, LS-B, DJ)
-from config import BOSHQA_MAHSULOTLAR, FIRMA, QQS, RASMIY
+from config import BOSHQA_MAHSULOTLAR, BOSHQA_YUKLASH, FIRMA, QQS, RASMIY
 
 NAVY = colors.HexColor("#1F3864")
 CAT = colors.HexColor("#DCE6F2")
@@ -46,6 +47,30 @@ def mahsulotlar_royxati():
         for nomi, birlik, narx in items:
             out.append((kat, nomi, birlik, narx))
     return out
+
+
+def boshqa_tashish(qatorlar, km):
+    """qatorlar: [(nomi, soni)]. Qaytaradi: (reys, 1 reys narxi, izoh, kelishiladi[nomlar]) yoki None."""
+    ulush, faqat_sh, kelish = 0.0, False, []
+    for nomi, soni in qatorlar:
+        if not soni:
+            continue
+        sig, mashina = BOSHQA_YUKLASH.get(nomi, ("?", None))
+        if sig == "?":
+            kelish.append(nomi)
+            continue
+        if not sig:  # yetkazish qo'shilmaydi
+            continue
+        ulush += soni / sig
+        faqat_sh = faqat_sh or mashina == "shalanda"
+    if not ulush:
+        return None if not kelish else (0, 0, "", kelish)
+    reys = math.ceil(round(ulush, 6))
+    tur = "шаланда" if faqat_sh else "шаланда/хово"
+    izoh = f"{reys} рейс ({tur}) · {km:g} км".replace(".", ",")
+    if km > taklif.PT["narxlar"][-1][0]:
+        izoh += " (130 км дан узоқ — нарх келишилади)"
+    return reys, taklif.xodka_narxi(km), izoh, kelish
 
 
 def make_rasmiy(data: dict, out_path):
@@ -124,35 +149,80 @@ def make_rasmiy(data: dict, out_path):
     tr = S("tr", fontSize=8.5, leading=10.5, alignment=TA_RIGHT)
     trb = S("trb", fontName="LS-B", fontSize=8.5, leading=10.5, alignment=TA_RIGHT)
     tk = S("tk", fontName="LS-B", fontSize=8.5, leading=10.5, textColor=NAVY)
-    rows = [[Paragraph(x, th) for x in ("№", "Маҳсулот номи", "Ўлч. бир.", "Нархи<br/>(ҚҚСсиз), сўм",
-                                         "ҚҚС 12%,<br/>сўм", "ҚҚС билан<br/>нархи, сўм")]]
+    soni = {int(k): v for k, v in (data.get("soni") or {}).items()}
+    hisob = bool(soni)
+    if hisob:
+        sar = ("№", "Маҳсулот номи", "Ўлч. бир.", "Сони", "Нархи<br/>(ҚҚСсиз), сўм",
+               "ҚҚС билан<br/>нархи, сўм", "Жами<br/>(ҚҚС билан), сўм")
+    else:
+        sar = ("№", "Маҳсулот номи", "Ўлч. бир.", "Нархи<br/>(ҚҚСсиз), сўм", "ҚҚС 12%,<br/>сўм", "ҚҚС билан<br/>нархи, сўм")
+    ncol = len(sar)
+    rows = [[Paragraph(x, th) for x in sar]]
     style = [("BACKGROUND", (0, 0), (-1, 0), NAVY), ("GRID", (0, 0), (-1, -1), 0.4, GRID),
              ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
              ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5)]
     joriy_kat, n, alt = None, 0, False
+    jami0, tash_qator = 0.0, []
     for i in sorted(set(tanlangan)):
         kat, nomi, birlik, narx = royxat[i]
         if kat != joriy_kat:
-            rows.append([Paragraph(kat, tk), "", "", "", "", ""])
+            rows.append([Paragraph(kat, tk)] + [""] * (ncol - 1))
             r = len(rows) - 1
             style += [("SPAN", (0, r), (-1, r)), ("BACKGROUND", (0, r), (-1, r), CAT)]
             joriy_kat, alt = kat, False
         n += 1
-        rows.append([Paragraph(str(n), tc), Paragraph(nomi, td), Paragraph(birlik, tc), Paragraph(som(narx), tr),
-                     Paragraph(som(narx * QQS), tr), Paragraph(som(narx * (1 + QQS)), trb)])
+        if hisob:
+            q = soni.get(i) or 0
+            jami0 += narx * q
+            tash_qator.append((nomi, q))
+            rows.append([Paragraph(str(n), tc), Paragraph(nomi, td), Paragraph(birlik, tc),
+                         Paragraph(f"{q:g}".replace(".", ",") if q else "—", tc), Paragraph(som(narx), tr),
+                         Paragraph(som(narx * (1 + QQS)), tr),
+                         Paragraph(som(narx * q * (1 + QQS)) if q else "—", trb)])
+        else:
+            rows.append([Paragraph(str(n), tc), Paragraph(nomi, td), Paragraph(birlik, tc), Paragraph(som(narx), tr),
+                         Paragraph(som(narx * QQS), tr), Paragraph(som(narx * (1 + QQS)), trb)])
         if alt:
             style.append(("BACKGROUND", (0, len(rows) - 1), (-1, len(rows) - 1), ALT))
         alt = not alt
-    cw = [10 * mm, None, 18 * mm, 26 * mm, 22 * mm, 27 * mm]
+    izohlar = []
+    if hisob:
+        km = (data.get("yetkazish") or {}).get("masofa_km")
+        tash = boshqa_tashish(tash_qator, km) if km is not None else None
+        if tash and tash[0]:
+            reys, rnarx, izoh, _ = tash
+            jami0 += reys * rnarx
+            rows.append([Paragraph("", tc), Paragraph(f"<b>Етказиб бериш</b><br/>{izoh}", td), Paragraph("рейс", tc),
+                         Paragraph(str(reys), tc), Paragraph(som(rnarx), tr), Paragraph(som(rnarx * (1 + QQS)), tr),
+                         Paragraph(som(reys * rnarx * (1 + QQS)), trb)])
+        if tash and tash[3]:
+            izohlar.append("Етказиб бериш нархи келишилади: " + ", ".join(tash[3]) + ".")
+        if km is None:
+            izohlar.append("Етказиб бериш нархи алоҳида келишилади.")
+        for lab, val, bold in (("Жами (ҚҚСсиз)", jami0, False), ("ҚҚС 12%", jami0 * QQS, False),
+                               ("ЖАМИ (ҚҚС билан)", jami0 * (1 + QQS), True)):
+            f = trb if bold else tr
+            rows.append([Paragraph(lab, S("jl", fontName="LS-B" if bold else "LS", fontSize=8.5, leading=10.5,
+                                          alignment=TA_RIGHT))] + [""] * (ncol - 2) + [Paragraph(som(val), f)])
+            r = len(rows) - 1
+            style += [("SPAN", (0, r), (-2, r))]
+            if bold:
+                style += [("BACKGROUND", (0, r), (-1, r), CAT)]
+        cw = [9 * mm, None, 15 * mm, 15 * mm, 24 * mm, 24 * mm, 29 * mm]
+    else:
+        cw = [10 * mm, None, 18 * mm, 26 * mm, 22 * mm, 27 * mm]
     cw[1] = W - sum(x for x in cw if x)
     t = Table(rows, colWidths=cw, repeatRows=1)
     t.setStyle(TableStyle(style))
     st.append(t)
     st.append(Spacer(1, 3))
-    st.append(Paragraph(f"Нархлар ҚҚС (12%) билан ва ҚҚСсиз кўрсатилган. Етказиб бериш нархи алоҳида келишилади. "
+    if not hisob:
+        izohlar.append("Етказиб бериш нархи алоҳида келишилади.")
+    st.append(Paragraph(f"Нархлар ҚҚС (12%) билан ва ҚҚСсиз кўрсатилган. {' '.join(izohlar)} "
                         f"Таклиф эълон қилинган кундан бошлаб {amal} кун амал қилади.",
                         S("note", fontName="LS-I", fontSize=8, leading=10, textColor=GREY)))
     st.append(Spacer(1, 12))
+    data["_jami"] = jami0 * (1 + QQS)
 
     # --- nega biz, aloqa, imzo
     dot = '<font color="#1F3864">•</font>&nbsp;&nbsp;'

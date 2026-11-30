@@ -23,7 +23,7 @@ import config as C
 import db
 from masofa import yol_masofa_km
 from praylist import PRAYSLAR
-from rasmiy import mahsulotlar_royxati, make_rasmiy
+from rasmiy import boshqa_tashish, mahsulotlar_royxati, make_rasmiy
 from taklif import hisobla, make_offer, som
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -124,6 +124,9 @@ class T(StatesGroup):  # tijorat taklifi
     muddat = State()
     tasdiq = State()
     rasmiy = State()
+    r_soni = State()
+    r_joy = State()
+    r_km = State()
 
 
 class O(StatesGroup):  # yangi obyekt
@@ -689,22 +692,154 @@ async def t_holat(cb: CallbackQuery, bot: Bot):  # hozir ishlatilmaydi
 
 
 # ------------------------------------------------------------------ RASMIY TAKLIF
+B_YETKSIZ = "🚫 Yetkazib berishsiz"
+
+
 def rasmiy_kb(tanlangan):
     kb = InlineKeyboardBuilder()
     for i, (_, nomi, _, narx) in enumerate(mahsulotlar_royxati()):
         kb.button(text=("✅ " if i in tanlangan else "▫️ ") + f"{nomi} — {som(narx)}", callback_data=f"rx:{i}")
     kb.button(text="☑️ Hammasi", callback_data="rx:all")
     kb.button(text="⬜ Hech biri", callback_data="rx:none")
-    kb.button(text="📄 PDF yaratish", callback_data="rx:ok")
-    kb.adjust(*([1] * len(mahsulotlar_royxati())), 2, 1)
+    kb.button(text="🔢 Sonini yozib hisoblash", callback_data="rx:soni")
+    kb.button(text="📄 Faqat narxlar (PDF)", callback_data="rx:ok")
+    kb.adjust(*([1] * len(mahsulotlar_royxati())), 2, 1, 1)
     return kb.as_markup()
+
+
+def _otkaz_kb():
+    kb = InlineKeyboardBuilder()
+    kb.button(text="⏭ Sonisiz qoldirish", callback_data="rs:skip")
+    return kb.as_markup()
+
+
+async def rasmiy_soni_sora(m: Message, state: FSMContext):
+    t = await _t(state)
+    navbat = [i for i in t["tanlangan"] if str(i) not in t["soni_kiritildi"]]
+    if not navbat:
+        await rasmiy_joy_sora(m, state)
+        return
+    i = navbat[0]
+    _, nomi, birlik, narx = mahsulotlar_royxati()[i]
+    await m.answer(f"<b>{e(nomi)}</b> — {som(narx)} so'm/{birlik}\nNecha {birlik}?", reply_markup=_otkaz_kb())
+    await state.set_state(T.r_soni)
+
+
+async def _rasmiy_soni_yoz(m: Message, state: FSMContext, v):
+    t = await _t(state)
+    navbat = [i for i in t["tanlangan"] if str(i) not in t["soni_kiritildi"]]
+    if not navbat:
+        return
+    i = navbat[0]
+    t["soni_kiritildi"].append(str(i))
+    if v:
+        t["soni"][str(i)] = v
+    await state.update_data(t=t)
+    await rasmiy_soni_sora(m, state)
+
+
+@r.message(T.r_soni, F.text)
+async def t_rasmiy_soni(m: Message, state: FSMContext):
+    txt = m.text.strip()
+    v = 0 if txt in ("-", "0") else son(txt)
+    if v is None:
+        await m.answer("Sonini raqam bilan yozing (masalan: 20) yoki «⏭ Sonisiz qoldirish» ni bosing.")
+        return
+    await _rasmiy_soni_yoz(m, state, v)
+
+
+@r.callback_query(T.r_soni, F.data == "rs:skip")
+async def t_rasmiy_skip(cb: CallbackQuery, state: FSMContext):
+    await cb.answer()
+    await cb.message.edit_reply_markup(reply_markup=None)
+    await _rasmiy_soni_yoz(cb.message, state, 0)
+
+
+async def rasmiy_joy_sora(m: Message, state: FSMContext):
+    t = await _t(state)
+    if not t["soni"]:
+        await m.answer("Hech bir mahsulotga son yozilmadi — faqat narxlar bilan PDF tayyorlayman.")
+        t.pop("soni", None)
+        await state.update_data(t=t)
+        await rasmiy_yakun(m, state, m.chat.id)
+        return
+    qatorlar = [(mahsulotlar_royxati()[int(i)][1], q) for i, q in t["soni"].items()]
+    tash = boshqa_tashish(qatorlar, 1)
+    if not tash or not tash[0]:  # reys bilan hisoblanadigan mahsulot yo'q
+        await rasmiy_yakun(m, state, m.chat.id)
+        return
+    await m.answer("📍 Obyekt lokatsiyasini yuboring — yetkazib berish narxi masofaga qarab hisoblanadi.",
+                   reply_markup=rk([LOK_TUGMA], [B_KM], [KeyboardButton(text=B_YETKSIZ)]))
+    await state.set_state(T.r_joy)
+
+
+@r.message(T.r_joy, F.location)
+async def t_rasmiy_lok(m: Message, state: FSMContext):
+    km, manba = await yol_masofa_km(m.location.latitude, m.location.longitude)
+    t = await _t(state)
+    t["yetkazish"].update(masofa_km=km, lat=m.location.latitude, lon=m.location.longitude)
+    await state.update_data(t=t)
+    await m.answer(f"Masofa: <b>{km:g} km</b>.", reply_markup=MENU)
+    await rasmiy_yakun(m, state, m.chat.id)
+
+
+@r.message(T.r_joy, F.text == B_KM)
+async def t_rasmiy_kmtugma(m: Message, state: FSMContext):
+    await m.answer("Masofani km da yozing (masalan: 18):", reply_markup=FAQAT_BEKOR)
+    await state.set_state(T.r_km)
+
+
+@r.message(T.r_joy, F.text == B_YETKSIZ)
+async def t_rasmiy_yetksiz(m: Message, state: FSMContext):
+    await m.answer("Yetkazib berishsiz hisoblanadi.", reply_markup=MENU)
+    await rasmiy_yakun(m, state, m.chat.id)
+
+
+@r.message(T.r_joy)
+async def t_rasmiy_joy_boshqa(m: Message):
+    await m.answer("«📍 Lokatsiya yuborish», «✍️ Km ni o'zim yozaman» yoki «🚫 Yetkazib berishsiz» ni tanlang.")
+
+
+@r.message(T.r_km, F.text)
+async def t_rasmiy_km(m: Message, state: FSMContext):
+    v = son(m.text)
+    if v is None:
+        await m.answer("Km ni son bilan yozing, masalan: 18")
+        return
+    t = await _t(state)
+    t["yetkazish"]["masofa_km"] = v
+    await state.update_data(t=t)
+    await m.answer(f"Masofa: <b>{v:g} km</b>.", reply_markup=MENU)
+    await rasmiy_yakun(m, state, m.chat.id)
+
+
+async def rasmiy_yakun(m: Message, state: FSMContext, chat_id):
+    t = await _t(state)
+    user = (await state.get_data()).get("user") or {}
+    await state.clear()
+    tid = db.taklif_qosh(user.get("id", chat_id), user.get("name", ""), t, 0)
+    db.taklif_holat(tid, "rasmiy")
+    t["raqam"] = f"{tid:04d}"
+    C.TAKLIF_PAPKA.mkdir(exist_ok=True)
+    nom = re.sub(r"[^\w]+", "_", t["mijoz"].get("nomi") or "rasmiy").strip("_")[:30]
+    path = C.TAKLIF_PAPKA / f"Rasmiy_taklif_{tid:04d}_{nom}.pdf"
+    n = make_rasmiy(t, path)
+    caption = f"📄 Rasmiy tijorat taklifi <b>№ {tid:04d}</b>\n🏢 {e(t['mijoz'].get('nomi') or '—')} · {n} ta mahsulot"
+    if t.get("soni"):
+        caption += f"\n💰 Jami (ҚҚС bilan): <b>{som(t.get('_jami', 0))}</b> so'm"
+        km = t["yetkazish"].get("masofa_km")
+        if km is not None:
+            caption += f" · {km:g} km"
+    await m.answer_document(FSInputFile(path, filename=path.name), caption=caption, reply_markup=MENU)
+    await guruhga(m.bot, "send_document", document=FSInputFile(path, filename=path.name),
+                  caption=caption + f"\nRealizator: {e(user.get('name', ''))}")
 
 
 @r.callback_query(T.rasmiy, F.data.startswith("rx:"))
 async def t_rasmiy(cb: CallbackQuery, state: FSMContext, bot: Bot):
     k = cb.data[3:]
     t = await _t(state)
-    if k != "ok":
+    if k not in ("ok", "soni"):
         if k == "all":
             t["tanlangan"] = list(range(len(mahsulotlar_royxati())))
         elif k == "none":
@@ -722,18 +857,15 @@ async def t_rasmiy(cb: CallbackQuery, state: FSMContext, bot: Bot):
         return
     await cb.message.edit_reply_markup(reply_markup=None)
     await cb.answer()
-    await state.clear()
-    tid = db.taklif_qosh(cb.from_user.id, cb.from_user.full_name, t, 0)
-    db.taklif_holat(tid, "rasmiy")
-    t["raqam"] = f"{tid:04d}"
-    C.TAKLIF_PAPKA.mkdir(exist_ok=True)
-    nom = re.sub(r"[^\w]+", "_", t["mijoz"].get("nomi") or "rasmiy").strip("_")[:30]
-    path = C.TAKLIF_PAPKA / f"Rasmiy_taklif_{tid:04d}_{nom}.pdf"
-    n = make_rasmiy(t, path)
-    caption = (f"📄 Rasmiy tijorat taklifi <b>№ {tid:04d}</b>\n🏢 {e(t['mijoz'].get('nomi') or '—')} · {n} ta mahsulot")
-    await cb.message.answer_document(FSInputFile(path, filename=path.name), caption=caption, reply_markup=MENU)
-    await guruhga(bot, "send_document", document=FSInputFile(path, filename=path.name),
-                  caption=caption + f"\nRealizator: {e(cb.from_user.full_name)}")
+    await state.update_data(user={"id": cb.from_user.id, "name": cb.from_user.full_name})
+    if k == "ok":
+        await rasmiy_yakun(cb.message, state, cb.message.chat.id)
+        return
+    t["soni"], t["soni_kiritildi"] = {}, []
+    await state.update_data(t=t)
+    await cb.message.answer(f"{len(t['tanlangan'])} ta mahsulot uchun sonini yozing. "
+                            "Keragini sonisiz qoldirishingiz mumkin.", reply_markup=FAQAT_BEKOR)
+    await rasmiy_soni_sora(cb.message, state)
 
 
 # ================================================================== PRAYS-LIST
