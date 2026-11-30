@@ -198,7 +198,7 @@ PLITA_TASHISH = {
     # Xovo: faqat 21..63 uzunlik; 1 xodkada jami 12 ta, shundan eni 1,2 li ko'pi bilan 8 ta
     "xovo_min": 21, "xovo_max": 63, "xovo_jami": 12, "xovo_12_max": 8,
 }
-NARX_QQS_ICHIDA = {"plita": False, "beton": False}  # ikkalasi ҚҚСsiz kiritiladi
+NARX_QQS_ICHIDA = {"plita": False, "beton": False, "fbs": False}  # ikkalasi ҚҚСsiz kiritiladi
 
 # To'lov shakli: ҚҚС 12% qo'shiladimi?
 # Naqd — ҚҚСsiz, perechisleniye — ҚҚС qo'shiladi.

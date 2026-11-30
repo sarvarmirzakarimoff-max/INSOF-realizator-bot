@@ -24,6 +24,7 @@ BASE = Path(__file__).parent
 # Sozlamalar (firma, narx, tariflar) — config.py da
 from config import FIRMA, QQS, NARX_QQS_ICHIDA, AVTOKRAN, MIKSER, BETON_NARX, TOLOV_SHAKLI
 from config import PLITA_TASHISH as PT
+from config import BOSHQA_YUKLASH
 
 NAVY = colors.HexColor("#1F3A63")
 ORANGE = colors.HexColor("#E8771E")
@@ -37,6 +38,12 @@ TUR = {
         kirish="Компаниямиз таклиф этаётган плиталар стандартларга мувофиқ дастлабки сертификациядан ўтган бўлиб, "
                "уларни ҳар қандай мураккабликдаги объектларда қўллаш имконини беради. Биз учун ҳар бир мижоз муҳим, "
                "шунинг учун таклиф этилаётган маҳсулот сифатини кафолатлаймиз. Плиталарни «INSOF» Temir-Beton "
+               "Mahsulotlari’дан харид қилинг — иншоотингиз мустаҳкам ва ишончли бўлади."),
+    "fbs": dict(
+        sarlavha="Темир-бетон буюмлари",
+        kirish="Компаниямиз таклиф этаётган темир-бетон буюмлари стандартларга мувофиқ ишлаб чиқарилган бўлиб, "
+               "уларни ҳар қандай мураккабликдаги объектларда қўллаш имконини беради. Биз учун ҳар бир мижоз муҳим, "
+               "шунинг учун таклиф этилаётган маҳсулот сифатини кафолатлаймиз. Маҳсулотларни «INSOF» Temir-Beton "
                "Mahsulotlari’дан харид қилинг — иншоотингиз мустаҳкам ва ишончли бўлади."),
     "beton": dict(
         sarlavha="Товар бетон",
@@ -177,6 +184,30 @@ def plita_tashish(items, km):
     return jami, xodka_narxi(km), izoh
 
 
+def boshqa_tashish(qatorlar, km):
+    """Stolba/FBS va b. qatorlar: [(nomi, soni)]. Qaytaradi: (reys, 1 reys narxi, izoh, kelishiladi[nomlar]) yoki None."""
+    ulush, faqat_sh, kelish = 0.0, False, []
+    for nomi, soni in qatorlar:
+        if not soni:
+            continue
+        sig, mashina = BOSHQA_YUKLASH.get(nomi, ("?", None))
+        if sig == "?":
+            kelish.append(nomi)
+            continue
+        if not sig:  # yetkazish qo'shilmaydi
+            continue
+        ulush += soni / sig
+        faqat_sh = faqat_sh or mashina == "shalanda"
+    if not ulush:
+        return None if not kelish else (0, 0, "", kelish)
+    reys = math.ceil(round(ulush, 6))
+    tur = "шаланда" if faqat_sh else "шаланда/хово"
+    izoh = f"{reys} рейс ({tur}) · {km:g} км".replace(".", ",")
+    if km > PT["narxlar"][-1][0]:
+        izoh += " (130 км дан узоқ — нарх келишилади)"
+    return reys, xodka_narxi(km), izoh, kelish
+
+
 def hisobla(data):
     """Qatorlar, yetkazib berish va jami summalarni hisoblaydi."""
     tur = data.get("tur", "plita")
@@ -202,6 +233,12 @@ def hisobla(data):
             if tashish:
                 xodka, narx, izoh = tashish
                 rows.append(_qator_("Етказиб бериш (йўл кираси)", izoh, "ходка", xodka, narx, False, False))
+    elif tur == "fbs":
+        if km > 0:
+            tash = boshqa_tashish([(it["nomi"], it["soni"]) for it in data["mahsulotlar"]], km)
+            if tash and tash[0]:
+                reys, narx, izoh, _ = tash
+                rows.append(_qator_("Етказиб бериш (йўл кираси)", izoh, "рейс", reys, narx, False, False))
     else:  # beton
         h = MIKSER["hajm_m3"]
         toliq, chala = int(miqdor // h), round(miqdor - (miqdor // h) * h, 2)
@@ -222,7 +259,7 @@ def hisobla(data):
 
 # ---------------------------------------------------------------- PDF
 def make_offer(data, out_path, header_img=None):
-    header_img = header_img or BASE / ("header_plita.jpg" if data.get("tur") == "plita" else "header.jpg")
+    header_img = header_img or BASE / ("header.jpg" if data.get("tur") == "beton" else "header_plita.jpg")
     rows, plita_soni, jami, avans, qoldiq = hisobla(data)
     sana = data.get("sana") or date.today().strftime("%d.%m.%Y")
 
@@ -352,6 +389,17 @@ def make_offer(data, out_path, header_img=None):
             ("Сифат кафолати:", "плиталар давлат стандартлари талабларига мувофиқ ишлаб чиқарилади, ОТК назорати ва паспорт билан."),
             ("Барча нархлар ҚҚС 12% билан кўрсатилган." if qqs_bor else "Нархлар ҚҚСсиз кўрсатилган.", ""),
         ]
+    elif tur == "fbs":
+        kelish = [it["nomi"] for it in data.get("mahsulotlar", []) if it["nomi"] not in BOSHQA_YUKLASH]
+        shartlar = [
+            ("Етказиб бериш:", f"шаланда ёки хово билан, 1 рейс масофага қараб {som(PT['narxlar'][0][1])} "
+                               f"сўмдан {som(PT['narxlar'][-1][1])} сўмгача{' + ҚҚС' if qqs_bor else ''}. "
+                               "Турли маҳсулотлар битта машинага бирга юкланади."),
+            ("Сифат кафолати:", "маҳсулотлар давлат стандартлари талабларига мувофиқ ишлаб чиқарилади, ОТК назорати билан."),
+        ]
+        if kelish:
+            shartlar.append(("Етказиб бериш нархи келишилади:", ", ".join(kelish) + "."))
+        shartlar.append(("Барча нархлар ҚҚС 12% билан кўрсатилган." if qqs_bor else "Нархлар ҚҚСсиз кўрсатилган.", ""))
     else:
         shartlar = [
             ("Сифат кафолати:", "бетон давлат стандартлари талабларига мувофиқ ишлаб чиқарилади."),

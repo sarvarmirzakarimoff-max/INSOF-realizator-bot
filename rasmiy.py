@@ -18,7 +18,8 @@ from reportlab.platypus import (KeepTogether, Paragraph, SimpleDocTemplate, Spac
                                 TableStyle)
 
 import taklif  # shriftlarni ro'yxatdan o'tkazadi (LS, LS-B, DJ)
-from config import BOSHQA_MAHSULOTLAR, BOSHQA_YUKLASH, FIRMA, QQS, RASMIY
+from config import BOSHQA_MAHSULOTLAR, FIRMA, QQS, RASMIY
+from taklif import boshqa_tashish
 
 NAVY = colors.HexColor("#1F3864")
 CAT = colors.HexColor("#DCE6F2")
@@ -47,30 +48,6 @@ def mahsulotlar_royxati():
         for nomi, birlik, narx in items:
             out.append((kat, nomi, birlik, narx))
     return out
-
-
-def boshqa_tashish(qatorlar, km):
-    """qatorlar: [(nomi, soni)]. Qaytaradi: (reys, 1 reys narxi, izoh, kelishiladi[nomlar]) yoki None."""
-    ulush, faqat_sh, kelish = 0.0, False, []
-    for nomi, soni in qatorlar:
-        if not soni:
-            continue
-        sig, mashina = BOSHQA_YUKLASH.get(nomi, ("?", None))
-        if sig == "?":
-            kelish.append(nomi)
-            continue
-        if not sig:  # yetkazish qo'shilmaydi
-            continue
-        ulush += soni / sig
-        faqat_sh = faqat_sh or mashina == "shalanda"
-    if not ulush:
-        return None if not kelish else (0, 0, "", kelish)
-    reys = math.ceil(round(ulush, 6))
-    tur = "шаланда" if faqat_sh else "шаланда/хово"
-    izoh = f"{reys} рейс ({tur}) · {km:g} км".replace(".", ",")
-    if km > taklif.PT["narxlar"][-1][0]:
-        izoh += " (130 км дан узоқ — нарх келишилади)"
-    return reys, taklif.xodka_narxi(km), izoh, kelish
 
 
 def make_rasmiy(data: dict, out_path):

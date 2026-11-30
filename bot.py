@@ -191,8 +191,9 @@ async def t_start(m: Message, state: FSMContext):
     kb = InlineKeyboardBuilder()
     kb.button(text="🚛 Beton", callback_data="tur:beton")
     kb.button(text="🧱 Plita", callback_data="tur:plita")
-    kb.button(text="📄 Boshqa mahsulotlar (rasmiy)", callback_data="tur:rasmiy")
-    kb.adjust(2, 1)
+    kb.button(text="🏗 Stolba, FBS va boshqalar", callback_data="tur:fbs")
+    kb.button(text="📄 Rasmiy narxlar ro'yxati", callback_data="tur:rasmiy")
+    kb.adjust(2, 1, 1)
     await m.answer("Tijorat taklifi. Qaysi mahsulot?", reply_markup=FAQAT_BEKOR)
     await m.answer("Tanlang:", reply_markup=kb.as_markup())
     await state.set_state(T.tur)
@@ -202,7 +203,8 @@ async def t_start(m: Message, state: FSMContext):
 async def t_tur(cb: CallbackQuery, state: FSMContext):
     tur = cb.data.split(":")[1]
     await state.update_data(t={"tur": tur, "mijoz": {}, "mahsulotlar": [], "yetkazish": {}, "avans": 0})
-    nom = {"beton": "Beton", "plita": "Plita", "rasmiy": "Boshqa mahsulotlar (rasmiy taklif)"}[tur]
+    nom = {"beton": "Beton", "plita": "Plita", "fbs": "Stolba, FBS va boshqalar",
+           "rasmiy": "Rasmiy narxlar ro'yxati"}[tur]
     await cb.message.edit_text(f"Mahsulot: <b>{nom}</b>")
     if tur == "rasmiy":
         await cb.message.answer("🏢 Firma nomi? (taklifda «Ҳурматли «...» раҳбарияти!» deb yoziladi)",
@@ -322,6 +324,11 @@ async def mahsulot_sora(m: Message, state: FSMContext):
             kb.button(text=marka, callback_data=f"mb:{marka}")
         kb.adjust(4)
         await m.answer("Beton markasini tanlang:", reply_markup=kb.as_markup())
+    elif t["tur"] == "fbs":
+        for i, (_, nomi, birlik, narx) in enumerate(mahsulotlar_royxati()):
+            kb.button(text=f"{nomi} — {som(narx)}", callback_data=f"mx:{i}")
+        kb.adjust(1)
+        await m.answer("Mahsulotni tanlang (narx ҚҚСsiz):", reply_markup=kb.as_markup())
     else:
         uzunliklar = sorted({int(re.search(r"ПК (\d+)-", n)[1]) for n in C.PLITA_NARX}, reverse=True)
         for L in uzunliklar:
@@ -330,6 +337,23 @@ async def mahsulot_sora(m: Message, state: FSMContext):
         kb.adjust(5)
         await m.answer("Plita (ПК). Uzunligini tanlang:", reply_markup=kb.as_markup())
     await state.set_state(T.mahsulot)
+
+
+@r.callback_query(T.mahsulot, F.data.startswith("mx:"))
+async def t_fbs_mahsulot(cb: CallbackQuery, state: FSMContext):
+    royxat = mahsulotlar_royxati()
+    i = int(cb.data[3:])
+    if i >= len(royxat):
+        await cb.answer("Ro'yxat yangilangan, qaytadan tanlang", show_alert=True)
+        return
+    _, nomi, birlik, narx = royxat[i]
+    await state.update_data(joriy={"nomi": nomi, "narx": narx, "birlik": birlik})
+    await cb.message.edit_text(f"<b>{e(nomi)}</b> — {som(narx)} so'm/{birlik}, ҚҚСsiz")
+    kb = InlineKeyboardBuilder()
+    kb.button(text="⬅️ Boshqa mahsulot tanlash", callback_data="qayt:1")
+    await cb.message.answer(f"Necha {birlik}?", reply_markup=kb.as_markup())
+    await state.set_state(T.miqdor)
+    await cb.answer()
 
 
 @r.callback_query(T.mahsulot, F.data.startswith("mb:"))
@@ -515,6 +539,10 @@ async def t_km(m: Message, state: FSMContext):
 
 async def qoshimcha_sora(m: Message, state: FSMContext):
     t = await _t(state)
+    if t["tur"] == "fbs":
+        await m.answer("✅", reply_markup=FAQAT_BEKOR)
+        await avans_sora(m, state)
+        return
     kb = InlineKeyboardBuilder()
     if t["tur"] == "beton":
         kb.button(text="Nasos kerak emas", callback_data="q:yoq")
@@ -701,9 +729,8 @@ def rasmiy_kb(tanlangan):
         kb.button(text=("✅ " if i in tanlangan else "▫️ ") + f"{nomi} — {som(narx)}", callback_data=f"rx:{i}")
     kb.button(text="☑️ Hammasi", callback_data="rx:all")
     kb.button(text="⬜ Hech biri", callback_data="rx:none")
-    kb.button(text="🔢 Sonini yozib hisoblash", callback_data="rx:soni")
-    kb.button(text="📄 Faqat narxlar (PDF)", callback_data="rx:ok")
-    kb.adjust(*([1] * len(mahsulotlar_royxati())), 2, 1, 1)
+    kb.button(text="📄 PDF yaratish", callback_data="rx:ok")
+    kb.adjust(*([1] * len(mahsulotlar_royxati())), 2, 1)
     return kb.as_markup()
 
 
